@@ -1,37 +1,170 @@
-name: Build Marble 6.6.144 KernelSU-Next
+name: Build Marble Kernel
 
 on:
   workflow_dispatch:
+    inputs:
+      build_all:
+        description: "Build: ALL managers"
+        type: boolean
+        default: false
+      build_kernelsu:
+        description: "Build: KernelSU (no SUSFS)"
+        type: boolean
+        default: false
+      build_kernelsu_next:
+        description: "Build: KernelSU-Next"
+        type: boolean
+        default: true
+      build_sukisu_ultra:
+        description: "Build: SukiSU Ultra"
+        type: boolean
+        default: false
+      build_resukisu:
+        description: "Build: ReSukiSU"
+        type: boolean
+        default: false
+      kernelsu_ref:
+        description: "KernelSU ref: branch/tag/commit (empty = config/managers.json)"
+        required: false
+        default: ""
+      ksunext_ref:
+        description: "KernelSU-Next ref: branch/tag/commit (empty = config/managers.json)"
+        required: false
+        default: ""
+      sukisu_ref:
+        description: "SukiSU Ultra ref: branch/tag/commit (empty = config/managers.json)"
+        required: false
+        default: ""
+      resukisu_ref:
+        description: "ReSukiSU ref: branch/tag/commit (empty = config/managers.json)"
+        required: false
+        default: ""
+      susfs_commit:
+        description: "SUSFS commit/tag/branch (empty = kernel profile's default branch)"
+        required: false
+        default: ""
+      nomount_ref:
+        description: "NoMount ref: branch/tag/commit (empty = latest master)"
+        required: false
+        default: ""
+      kernel_source:
+        description: "Kernel source preset"
+        type: choice
+        default: tgiraud2007-android15-6.6.144-marble
+        options:
+          - tgiraud2007-android15-6.6.144-marble
+          - lineage-24.0-marble
+          - aosp-pablo
+          - aospa-pablo
+          - MrSaid173
+      source_ref:
+        description: "Override branch/tag/commit (empty = preset default)"
+        required: false
+        default: ""
+      build_scope:
+        description: Build target set
+        type: choice
+        default: image-only
+        options:
+          - image-only
+          - full
+      toolchain:
+        description: "Compiler toolchain (auto = preset recommended)"
+        type: choice
+        default: auto
+        options:
+          - auto
+          - android-r510928
+          - android-r416183b
+          - llvm-22.1.8
+          - android-r530567
+      lto:
+        description: "Clang LTO mode"
+        type: choice
+        default: thin
+        options:
+          - none
+          - thin
+          - full
+      enable_ccache:
+        description: Enable ccache
+        type: boolean
+        default: true
+      enable_susfs:
+        description: "Enable SUSFS (auto if manager supports it)"
+        type: boolean
+        default: true
+      enable_nomount:
+        description: "Enable NoMount (compiles CONFIG_NOMOUNT=y into the kernel)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-marble-6.6.144-kernelsu-next-susfs-nomount
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.kernel_source }}-${{ inputs.toolchain }}-${{ inputs.lto }}-${{ inputs.build_scope }}-${{ inputs.enable_susfs }}-${{ inputs.enable_nomount }}-${{ inputs.kernelsu_ref }}-${{ inputs.ksunext_ref }}-${{ inputs.sukisu_ref }}-${{ inputs.resukisu_ref }}-${{ inputs.susfs_commit }}-${{ inputs.nomount_ref }}
   cancel-in-progress: false
 
 jobs:
+  setup:
+    name: Generate build matrix
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.gen.outputs.matrix }}
+    steps:
+      - name: Checkout builder
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Generate build matrix
+        id: gen
+        env:
+          BUILD_ALL: ${{ inputs.build_all }}
+          BUILD_KERNELSU: ${{ inputs.build_kernelsu }}
+          BUILD_KERNELSU_NEXT: ${{ inputs.build_kernelsu_next }}
+          BUILD_SUKISU_ULTRA: ${{ inputs.build_sukisu_ultra }}
+          BUILD_RESUKISU: ${{ inputs.build_resukisu }}
+          ENABLE_SUSFS: ${{ inputs.enable_susfs }}
+        run: |
+          matrix="$(bash scripts/generate-build-matrix.sh)"
+          echo "Generated matrix: ${matrix}"
+
   build:
-    name: Build Marble 6.6.144 (KernelSU-Next + SUSFS + NoMount)
+    name: Build - ${{ matrix.label }}
+    needs: setup
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
     permissions:
       contents: read
       id-token: write
       attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
-      KERNEL_SOURCE: tgiraud2007-android15-6.6.144-marble
-      MANAGER: kernelsu-next
-      ENABLE_SUSFS: "true"
-      ENABLE_NOMOUNT: "true"
-      BUILD_SCOPE: image-only
+      KERNEL_SOURCE: ${{ inputs.kernel_source }}
+      SOURCE_REF: ${{ inputs.source_ref }}
+      MANAGER: ${{ matrix.manager }}
+      MANAGER_REF: ${{ (matrix.manager == 'kernelsu' && inputs.kernelsu_ref) || (matrix.manager == 'kernelsu-next' && inputs.ksunext_ref) || (matrix.manager == 'sukisu-ultra' && inputs.sukisu_ref) || (matrix.manager == 'resukisu' && inputs.resukisu_ref) || '' }}
+      SUSFS_COMMIT_OVERRIDE: ${{ inputs.susfs_commit }}
+      NOMOUNT_REF_OVERRIDE: ${{ inputs.nomount_ref }}
+      ENABLE_SUSFS: ${{ fromJSON(matrix.enable_susfs) }}
+      ENABLE_NOMOUNT: ${{ inputs.enable_nomount }}
+      BUILD_SCOPE: ${{ inputs.build_scope }}
       KERNEL_DIR: kernel-source
       CCACHE_DIR: /home/runner/.ccache
-      USE_CCACHE: "true"
-      TOOLCHAIN: android-r510928
-      LTO: thin
+      USE_CCACHE: ${{ inputs.enable_ccache }}
+      TOOLCHAIN: ${{ inputs.toolchain }}
+      LTO: ${{ inputs.lto }}
+      ANDROID_CLANG_BIN: ${{ github.workspace }}/android-clang/clang-r416183b/bin
       ANDROID_CLANG_510928_BIN: ${{ github.workspace }}/android-clang/clang-r510928/bin
+      ANDROID_CLANG_2024_BIN: ${{ github.workspace }}/android-clang/clang-r530567/bin
+      LLVM_22_1_8_BIN: ${{ github.workspace }}/llvm-22.1.8/bin
 
     steps:
       - name: Checkout builder
@@ -99,18 +232,18 @@ jobs:
             git clone --depth=1 -b "${ref}" "https://github.com/${repo}" "${dest}"
           done
 
-      - name: Validate kernel source profile
-        run: bash scripts/validate-kernel-source.sh
-
       - name: Validate Marble Device Tree checkout
         run: bash scripts/validate-marble-devicetree.sh
+
+      - name: Validate kernel source profile
+        run: bash scripts/validate-kernel-source.sh
 
       - name: Check disk space
         id: disk-space
         run: |
           available_gib="$(df --output=avail -BG / | tail -n1 | tr -dc '0-9')"
           echo "available_gib=${available_gib}" >> "$GITHUB_OUTPUT"
-          if (( available_gib < 40 )) || [[ "${LTO}" != "none" ]]; then
+          if (( available_gib < 40 )) || [[ "${{ inputs.lto }}" != "none" ]]; then
             sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
               /usr/local/share/boost /usr/share/swift || true
           else
@@ -119,7 +252,7 @@ jobs:
           df -h /
 
       - name: Setup swap for LTO
-        if: ${{ env.LTO != 'none' }}
+        if: ${{ inputs.lto != 'none' }}
         run: |
           # The old pierotofy/set-swap-space action recreated the swap file on /mnt
           # (~14 GB free), so a 16 GB request failed with "No space left on device".
@@ -201,20 +334,166 @@ jobs:
           test -x "${ANDROID_CLANG_510928_BIN}/clang"
           "${ANDROID_CLANG_510928_BIN}/clang" --version
 
+      - name: Restore Android clang cache
+        if: ${{ env.TOOLCHAIN == 'android-r416183b' }}
+        id: android-clang-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: android-clang
+          key: marble-builder-clang-v3-${{ runner.os }}-${{ runner.arch }}-clang-r416183b-6e3223f
+
+      - name: Fetch Android clang
+        if: ${{ env.TOOLCHAIN == 'android-r416183b' }}
+        run: |
+          source config/marble.env
+          if [[ -x "${ANDROID_CLANG_BIN}/clang" ]]; then
+            "${ANDROID_CLANG_BIN}/clang" --version
+            exit 0
+          fi
+          toolchain_repo="${RUNNER_TEMP}/android-clang-repo"
+          for attempt in 1 2 3; do
+            rm -rf "${toolchain_repo}"
+            if git clone --filter=blob:none --no-checkout --depth=1 \
+              --branch "${ANDROID_CLANG_REF}" "${ANDROID_CLANG_REPO}" "${toolchain_repo}"; then
+              break
+            fi
+            if (( attempt == 3 )); then
+              echo "::error::Failed to fetch Android Clang"
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
+          actual_commit="$(git -C "${toolchain_repo}" rev-parse HEAD)"
+          if [[ "${actual_commit}" != "${ANDROID_CLANG_REF_COMMIT}" ]]; then
+            echo "::error::Clang ref moved: expected ${ANDROID_CLANG_REF_COMMIT}, got ${actual_commit}"
+            exit 1
+          fi
+          git -C "${toolchain_repo}" sparse-checkout set "${ANDROID_CLANG_VERSION}"
+          git -C "${toolchain_repo}" checkout -q --detach "${actual_commit}"
+          mkdir -p android-clang
+          rm -rf "android-clang/${ANDROID_CLANG_VERSION}"
+          mv "${toolchain_repo}/${ANDROID_CLANG_VERSION}" android-clang/
+          rm -rf "${toolchain_repo}"
+          test -x "${ANDROID_CLANG_BIN}/clang"
+          "${ANDROID_CLANG_BIN}/clang" --version
+
+      - name: Restore Android clang 2024 cache
+        if: ${{ env.TOOLCHAIN == 'android-r530567' }}
+        id: android-clang-2024-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: android-clang
+          key: marble-builder-clang-v3-${{ runner.os }}-${{ runner.arch }}-clang-r530567
+
+      - name: Fetch Android clang 2024
+        if: ${{ env.TOOLCHAIN == 'android-r530567' }}
+        run: |
+          source config/marble.env
+          if [[ -x "${ANDROID_CLANG_2024_BIN}/clang" ]]; then
+            "${ANDROID_CLANG_2024_BIN}/clang" --version
+            exit 0
+          fi
+          toolchain_repo="${RUNNER_TEMP}/android-clang-2024-repo"
+          for attempt in 1 2 3; do
+            rm -rf "${toolchain_repo}"
+            if git clone --filter=blob:none --no-checkout --depth=1 \
+              --branch "${ANDROID_CLANG_2024_REF}" "${ANDROID_CLANG_REPO}" "${toolchain_repo}"; then
+              break
+            fi
+            if (( attempt == 3 )); then
+              echo "::error::Failed to fetch Android Clang 2024"
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
+          actual_commit="$(git -C "${toolchain_repo}" rev-parse HEAD)"
+          clang_ver="$(git -C "${toolchain_repo}" ls-tree --name-only "${actual_commit}" | grep -E '^clang-r[0-9]+$' | sort -V | tail -1)"
+          if [[ -z "${clang_ver}" ]]; then
+            echo "::error::No clang-r* directory found in ${ANDROID_CLANG_2024_REF}"
+            exit 1
+          fi
+          echo "Found clang version: ${clang_ver}"
+          git -C "${toolchain_repo}" sparse-checkout set "${clang_ver}"
+          git -C "${toolchain_repo}" checkout -q --detach "${actual_commit}"
+          mkdir -p android-clang
+          rm -rf "android-clang/${clang_ver}"
+          mv "${toolchain_repo}/${clang_ver}" android-clang/
+          rm -rf "${toolchain_repo}"
+          CLANG_BIN="${GITHUB_WORKSPACE}/android-clang/${clang_ver}/bin"
+          test -x "${CLANG_BIN}/clang"
+          echo "ANDROID_CLANG_2024_BIN=${CLANG_BIN}" >> "${GITHUB_ENV}"
+          echo "ACTIVE_TOOLCHAIN_VERSION=${clang_ver}" >> "${GITHUB_ENV}"
+          "${CLANG_BIN}/clang" --version
+
+      - name: Restore LLVM 22.1.8 cache
+        if: ${{ env.TOOLCHAIN == 'llvm-22.1.8' }}
+        id: llvm-2218-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: llvm-22.1.8
+          key: marble-builder-llvm-v1-${{ runner.os }}-${{ runner.arch }}-22.1.8-df0e1ecf
+
+      - name: Fetch LLVM 22.1.8
+        if: ${{ env.TOOLCHAIN == 'llvm-22.1.8' }}
+        run: |
+          source config/marble.env
+          if [[ -x "${LLVM_22_1_8_BIN}/clang" ]]; then
+            "${LLVM_22_1_8_BIN}/clang" --version
+            exit 0
+          fi
+          archive="${RUNNER_TEMP}/LLVM-22.1.8-Linux-X64.tar.xz"
+          curl --fail --location --retry 3 --retry-delay 10 --output "${archive}" "${LLVM_22_1_8_URL}"
+          echo "${LLVM_22_1_8_SHA256}  ${archive}" | sha256sum -c -
+          rm -rf llvm-22.1.8
+          mkdir -p llvm-22.1.8
+          tar -xJf "${archive}" -C llvm-22.1.8 --strip-components=1
+          test -x "${LLVM_22_1_8_BIN}/clang"
+          "${LLVM_22_1_8_BIN}/clang" --version
+
       - name: Select active toolchain
         run: |
           source config/marble.env
-          active_bin="${ANDROID_CLANG_510928_BIN}"
-          active_id="android-r510928"
-          active_version="${ANDROID_CLANG_510928_VERSION}"
-          active_commit="${ANDROID_CLANG_510928_REF_COMMIT}"
+          case "${TOOLCHAIN}" in
+            android-r510928)
+              active_bin="${ANDROID_CLANG_510928_BIN}"
+              active_id="${TOOLCHAIN}"
+              active_version="${ANDROID_CLANG_510928_VERSION}"
+              active_commit="${ANDROID_CLANG_510928_REF_COMMIT}"
+              active_digest=""
+              ;;
+            android-r416183b)
+              active_bin="${ANDROID_CLANG_BIN}"
+              active_id="${TOOLCHAIN}"
+              active_version="${ANDROID_CLANG_VERSION}"
+              active_commit="${ANDROID_CLANG_REF_COMMIT}"
+              active_digest=""
+              ;;
+            android-r530567)
+              active_bin="${ANDROID_CLANG_2024_BIN}"
+              active_id="${TOOLCHAIN}"
+              active_version="${ACTIVE_TOOLCHAIN_VERSION}"
+              active_commit=""
+              active_digest=""
+              ;;
+            llvm-22.1.8)
+              active_bin="${LLVM_22_1_8_BIN}"
+              active_id="${TOOLCHAIN}"
+              active_version="LLVM 22.1.8"
+              active_commit=""
+              active_digest="${LLVM_22_1_8_SHA256}"
+              ;;
+            *)
+              echo "::error::Unsupported toolchain: ${TOOLCHAIN}"
+              exit 1
+              ;;
+          esac
           test -x "${active_bin}/clang"
           {
             echo "ANDROID_CLANG_BIN=${active_bin}"
             echo "ACTIVE_TOOLCHAIN_ID=${active_id}"
             echo "ACTIVE_TOOLCHAIN_VERSION=${active_version}"
             echo "ACTIVE_TOOLCHAIN_COMMIT=${active_commit}"
-            echo "ACTIVE_TOOLCHAIN_DIGEST="
+            echo "ACTIVE_TOOLCHAIN_DIGEST=${active_digest}"
           } >> "${GITHUB_ENV}"
           "${active_bin}/clang" --version
 
@@ -223,16 +502,12 @@ jobs:
 
       - name: Generate ccache key
         id: cache-context
-        if: ${{ env.USE_CCACHE == 'true' || env.LTO == 'thin' }}
+        if: ${{ inputs.enable_ccache || inputs.lto == 'thin' }}
         run: |
           source config/marble.env
           source release/resolved-refs.env
-          config_hash="$(sha256sum scripts/build-kernel.sh scripts/package-anykernel.sh scripts/patch-manager.sh scripts/apply-nomount.sh \
-            scripts/validate-kernel-source.sh scripts/resolve-toolchain.sh scripts/audit-flashable-zip.sh \
-            scripts/resolve-kernel-source.sh scripts/resolve-refs.sh scripts/apply-susfs.sh \
-            scripts/validate-marble-devicetree.sh \
-            ak3/anykernel.sh config/marble.env config/managers.json config/kernel-sources.json \
-            .github/workflows/build-matrix.yml | sha256sum | cut -d' ' -f1)"
+          config_hash="$(find scripts config ak3 -type f -print0 | sort -z | xargs -0 sha256sum | \
+            sha256sum | cut -d' ' -f1)"
           toolchain_id="${ACTIVE_TOOLCHAIN_ID:-${TOOLCHAIN}}"
           lto_mode="${LTO:-thin}"
           kernel_id="${KERNEL_SOURCE:-unknown}"
@@ -254,7 +529,7 @@ jobs:
 
       - name: Restore ccache
         id: ccache-restore
-        if: ${{ env.USE_CCACHE == 'true' }}
+        if: ${{ inputs.enable_ccache }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -267,7 +542,7 @@ jobs:
 
       - name: Restore ThinLTO cache
         id: thinlto-restore
-        if: ${{ env.LTO == 'thin' }}
+        if: ${{ inputs.lto == 'thin' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.cache/thinlto
@@ -290,7 +565,7 @@ jobs:
       - name: Build kernel
         run: bash scripts/build-kernel.sh
 
-      - name: Package recovery-flashable AnyKernel3 ZIP
+      - name: Package boot-only AnyKernel3 zip
         run: bash scripts/package-anykernel.sh
 
       - name: Write build info
@@ -314,12 +589,8 @@ jobs:
             echo "toolchain=${TOOLCHAIN}"
             echo "toolchain_digest=${ACTIVE_TOOLCHAIN_DIGEST}"
             echo "lto=${LTO:-thin}"
-            echo "package_type=AnyKernel3-recovery-flashable"
-            echo "flash_target_partition=boot"
+            echo "flash_scope=boot-only"
             echo "flashable_zip_created=true"
-            echo "manager=KernelSU-Next"
-            echo "susfs_enabled=true"
-            echo "nomount_enabled=true"
             echo "device_tree_payloads=not-built-not-packaged"
             echo "kernel_boot_compatibility=not-verified-by-CI"
             echo "ccache_key=${{ steps.cache-context.outputs.key }}"
@@ -330,8 +601,12 @@ jobs:
             cat kernel-source/release/resolved-refs.env
           } > kernel-source/release/build-info.txt
 
-      - name: Audit recovery-flashable ZIP
+      - name: Audit flashable zip
         run: bash scripts/audit-flashable-zip.sh
+
+      - name: Set artifact name
+        id: artifact-name
+        run: echo "name=${{ matrix.label }}" >> "$GITHUB_OUTPUT"
 
       - name: Generate artifact attestation
         uses: actions/attest@281a49d4cbb0a72c9575a50d18f6deb515a11deb # v4
@@ -341,11 +616,12 @@ jobs:
       - name: Upload kernel build artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: marble-6.6.144-kernelsu-next-susfs-nomount-recovery-zip
-          if-no-files-found: error
+          name: ${{ steps.artifact-name.outputs.name }}-recovery-zip
+          if-no-files-found: ignore
           retention-days: 30
           compression-level: 0
           path: |
+            kernel-source/release/Image
             kernel-source/release/build.log
             kernel-source/release/build-info.txt
             kernel-source/release/*.zip
@@ -354,15 +630,16 @@ jobs:
             kernel-source/release/zip-audit.txt
 
       - name: Save ccache
-        if: ${{ always() && env.USE_CCACHE == 'true' && !cancelled() && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ always() && inputs.enable_ccache && !cancelled() && steps.ccache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.cache-context.outputs.key }}
 
       - name: Save ThinLTO cache
-        if: ${{ always() && env.LTO == 'thin' && !cancelled() && steps.thinlto-restore.outputs.cache-hit != 'true' }}
+        if: ${{ always() && inputs.lto == 'thin' && !cancelled() && steps.thinlto-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.cache/thinlto
           key: ${{ steps.cache-context.outputs.thinlto_key }}
+
