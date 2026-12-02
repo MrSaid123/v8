@@ -1,11 +1,4 @@
 {
-  "kernelsu": {
-    "display": "KernelSU",
-    "repo": "tiann/KernelSU",
-    "ref": "main",
-    "setup_path": "kernel/setup.sh",
-    "susfs": false
-  },
   "kernelsu-next": {
     "display": "KernelSU-Next",
     "repo": "KernelSU-Next/KernelSU-Next",
@@ -14,24 +7,6 @@
     "susfs": {
       "repo": "pershoot/KernelSU-Next",
       "ref": "dev-susfs"
-    }
-  },
-  "sukisu-ultra": {
-    "display": "SukiSU Ultra",
-    "repo": "SukiSU-Ultra/SukiSU-Ultra",
-    "ref": "main",
-    "setup_path": "kernel/setup.sh",
-    "susfs": {
-      "ref": "builtin"
-    }
-  },
-  "resukisu": {
-    "display": "BakaSu",
-    "repo": "Baka-SU/BakaSU",
-    "ref": "main",
-    "setup_path": "kernel/setup.sh",
-    "susfs": {
-      "ref": "main"
     }
   }
 }
